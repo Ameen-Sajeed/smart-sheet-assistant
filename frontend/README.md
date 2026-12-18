@@ -7,6 +7,7 @@ The frontend is a [Next.js](https://nextjs.org) application using TypeScript, Ta
 Run the development server:
 
 ```bash
+cp .env.example .env.local
 npm run dev
 ```
 

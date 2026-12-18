@@ -16,6 +16,7 @@ Smart Sheet Assistant is an Excel-to-business-intelligence platform for small an
 
 ```bash
 cd frontend
+cp .env.example .env.local
 npm run dev
 ```
 

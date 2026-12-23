@@ -2,142 +2,43 @@
 
 import { ChangeEvent, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-
 import { Button } from "@/components/ui/button";
-import {
-  Bill,
-  CustomerNote,
-  DashboardData,
-  PaymentAdjustment,
-  calculateDashboard,
-  clearDashboard,
-  loadDashboard,
-  saveDashboard,
-} from "@/lib/dashboard";
+import { Bill, Customer, CustomerNote, DashboardData, PaymentAdjustment, calculateDashboard, clearDashboard, loadDashboard, saveDashboard } from "@/lib/dashboard";
 
 const pageSize = 10;
-
-function currency(value: number | null) {
-  return value === null ? "Not available" : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
-}
+type View = "overview" | "customers" | "bills";
+type Sort = "outstanding" | "date" | "customer";
+const money = (value: number | null) => value === null ? "Not available" : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+const monthOf = (date: string | null) => date?.match(/^\d{4}-\d{2}/)?.[0] ?? null;
+const monthName = (month: string) => new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" }).format(new Date(`${month}-01T00:00:00`));
 
 export default function DashboardPage() {
-  const router = useRouter();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [activeView, setActiveView] = useState<"overview" | "customers" | "bills">("overview");
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("pending");
-  const [minimumOutstanding, setMinimumOutstanding] = useState("");
-  const [sortBy, setSortBy] = useState<"outstanding" | "date" | "customer">("outstanding");
-  const [page, setPage] = useState(1);
-  const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
-  const [paymentBill, setPaymentBill] = useState<Bill | null>(null);
-  const [paymentAmount, setPaymentAmount] = useState("");
-  const [noteText, setNoteText] = useState("");
-
-  useEffect(() => {
-    void loadDashboard().then((loaded) => setData(loaded ?? null));
-  }, []);
-
-  const calculated = useMemo(() => (data ? calculateDashboard(data) : null), [data]);
-  const visibleBills = useMemo(() => {
-    if (!calculated) return [];
-    const normalizedSearch = search.toLowerCase().trim();
-    const minimum = Number(minimumOutstanding) || 0;
-    return calculated.bills
-      .filter((bill) => statusFilter === "all" || bill.payment_status === statusFilter)
-      .filter((bill) => bill.outstanding_balance >= minimum)
-      .filter((bill) => !selectedCustomer || bill.customer_name.toLowerCase() === selectedCustomer)
-      .filter((bill) =>
-        !normalizedSearch || [bill.customer_name, bill.phone, bill.bill_number]
-          .filter(Boolean)
-          .some((value) => value?.toLowerCase().includes(normalizedSearch)),
-      )
-      .sort((left, right) => {
-        if (sortBy === "customer") return left.customer_name.localeCompare(right.customer_name);
-        if (sortBy === "date") return (right.bill_date ?? "").localeCompare(left.bill_date ?? "");
-        return right.outstanding_balance - left.outstanding_balance;
-      });
-  }, [calculated, minimumOutstanding, search, selectedCustomer, sortBy, statusFilter]);
-  const totalPages = Math.max(1, Math.ceil(visibleBills.length / pageSize));
-  const pagedBills = visibleBills.slice((page - 1) * pageSize, page * pageSize);
-
-  function updateData(mutator: (current: DashboardData) => DashboardData) {
-    if (!data) return;
-    const next = mutator(data);
-    setData(next);
-    void saveDashboard(next);
-  }
-
-  function recordPayment(full: boolean) {
-    if (!paymentBill || !data || !calculated) return;
-    const effectiveBill = calculated.bills.find((bill) => bill.record_id === paymentBill.record_id);
-    const amount = full ? effectiveBill?.outstanding_balance ?? 0 : Number(paymentAmount);
-    if (!Number.isFinite(amount) || amount <= 0 || amount > (effectiveBill?.outstanding_balance ?? 0)) return;
-    if (full && !window.confirm("Mark this bill as fully paid? This records a local payment adjustment.")) return;
-    const adjustment: PaymentAdjustment = {
-      id: crypto.randomUUID(),
-      bill_record_id: paymentBill.record_id,
-      amount,
-      recorded_at: new Date().toISOString(),
-    };
-    updateData((current) => ({ ...current, adjustments: [...current.adjustments, adjustment] }));
-    setPaymentBill(null);
-    setPaymentAmount("");
-  }
-
-  function addNote() {
-    if (!data || !selectedCustomer || !noteText.trim()) return;
-    const note: CustomerNote = {
-      id: crypto.randomUUID(),
-      customer_key: selectedCustomer,
-      text: noteText.trim(),
-      created_at: new Date().toISOString(),
-    };
-    updateData((current) => ({ ...current, notes: [...current.notes, note] }));
-    setNoteText("");
-  }
-
-  function exportCsv() {
-    const header = ["Bill number", "Bill date", "Customer", "Phone", "Address", "Total", "Paid", "Outstanding", "Status"];
-    const rows = visibleBills.map((bill) => [bill.bill_number, bill.bill_date, bill.customer_name, bill.phone, bill.address, bill.total_amount, bill.amount_paid, bill.outstanding_balance, bill.payment_status]);
-    const csv = [header, ...rows].map((row) => row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "pending-bills.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  if (!data || !calculated) {
-    return <main className="mx-auto max-w-xl p-10"><h1 className="text-2xl font-semibold">No dashboard data</h1><p className="mt-3 text-zinc-600">Upload and process a workbook to create a local dashboard.</p><Button className="mt-6" onClick={() => router.push("/")}>Back to upload</Button></main>;
-  }
-
-  const selectedNotes = data.notes.filter((note) => note.customer_key === selectedCustomer);
-  return (
-    <main className="min-h-screen bg-zinc-50 p-6 sm:p-10">
-      <div className="mx-auto max-w-7xl">
-        <header className="flex flex-col gap-4 border-b border-zinc-200 pb-6 sm:flex-row sm:items-center sm:justify-between">
-          <div><p className="text-sm font-medium text-zinc-500">Customer outstanding</p><h1 className="text-3xl font-semibold">Smart Sheet Assistant</h1></div>
-          <Button onClick={() => { void clearDashboard().then(() => router.push("/")); }} variant="outline">Clear workbook</Button>
-        </header>
-        <nav className="mt-6 flex gap-2" aria-label="Dashboard navigation">
-          {(["overview", "customers", "bills"] as const).map((view) => <Button key={view} onClick={() => { setActiveView(view); setPage(1); }} size="sm" variant={activeView === view ? "default" : "outline"}>{view === "bills" ? "Pending Bills" : view[0].toUpperCase() + view.slice(1)}</Button>)}
-        </nav>
-
-        {activeView === "overview" && <><section className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><Metric label="Total outstanding" value={currency(calculated.metrics.total_outstanding)} /><Metric label="Pending bills" value={String(calculated.metrics.pending_bills)} /><Metric label="Customers with outstanding" value={String(calculated.metrics.customers_with_outstanding)} /><Metric label="Amount collected" value={currency(calculated.metrics.total_collected)} /></section><CustomerTable customers={calculated.customers} onSelect={(customer) => { setSelectedCustomer(customer.customer_key); setActiveView("bills"); }} /></>}
-        {activeView === "customers" && <CustomerTable customers={calculated.customers} onSelect={(customer) => { setSelectedCustomer(customer.customer_key); setActiveView("bills"); }} />}
-        {activeView === "bills" && <section className="mt-6 space-y-4"><div className="grid gap-3 rounded-lg border border-zinc-200 bg-white p-4 sm:grid-cols-4"><input className="rounded border border-zinc-300 px-3 py-2" onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search customer, phone, bill" value={search} /><select className="rounded border border-zinc-300 px-3 py-2" onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }} value={statusFilter}><option value="pending">Pending</option><option value="paid">Paid</option><option value="all">All statuses</option></select><input className="rounded border border-zinc-300 px-3 py-2" min="0" onChange={(event) => { setMinimumOutstanding(event.target.value); setPage(1); }} placeholder="Min outstanding" type="number" value={minimumOutstanding} /><select className="rounded border border-zinc-300 px-3 py-2" onChange={(event) => setSortBy(event.target.value as typeof sortBy)} value={sortBy}><option value="outstanding">Highest outstanding</option><option value="date">Newest bill date</option><option value="customer">Customer name</option></select></div><div className="flex flex-wrap gap-2"><Button onClick={exportCsv} size="sm" variant="outline">Export filtered CSV</Button>{selectedCustomer && <Button onClick={() => setSelectedCustomer(null)} size="sm" variant="ghost">Clear customer drill-down</Button>}</div><BillTable bills={pagedBills} onPayment={setPaymentBill} /><div className="flex items-center justify-between text-sm"><span>Page {page} of {totalPages}</span><div className="flex gap-2"><Button disabled={page === 1} onClick={() => setPage(page - 1)} size="sm" variant="outline">Previous</Button><Button disabled={page === totalPages} onClick={() => setPage(page + 1)} size="sm" variant="outline">Next</Button></div></div></section>}
-
-        {selectedCustomer && <section className="mt-6 rounded-lg border border-zinc-200 bg-white p-4"><h2 className="font-semibold">Customer follow-up notes</h2><div className="mt-3 flex gap-2"><input className="min-w-0 flex-1 rounded border border-zinc-300 px-3 py-2" onChange={(event) => setNoteText(event.target.value)} placeholder="Add a follow-up note" value={noteText} /><Button onClick={addNote}>Add note</Button></div><ul className="mt-4 space-y-2 text-sm">{selectedNotes.map((note) => <li className="rounded bg-zinc-50 p-3" key={note.id}>{note.text}<span className="ml-2 text-zinc-500">{new Date(note.created_at).toLocaleString()}</span></li>)}</ul></section>}
-        {paymentBill && <PaymentDialog bill={paymentBill} onCancel={() => setPaymentBill(null)} onFull={() => recordPayment(true)} onPartial={() => recordPayment(false)} onValueChange={setPaymentAmount} value={paymentAmount} />}
-      </div>
-    </main>
-  );
+  const router = useRouter(); const [data, setData] = useState<DashboardData | null>(null); const [view, setView] = useState<View>("overview"); const [search, setSearch] = useState(""); const [status, setStatus] = useState("pending"); const [minimum, setMinimum] = useState(""); const [month, setMonth] = useState("all"); const [sort, setSort] = useState<Sort>("outstanding"); const [page, setPage] = useState(1); const [customerKey, setCustomerKey] = useState<string | null>(null); const [paymentBill, setPaymentBill] = useState<Bill | null>(null); const [paymentAmount, setPaymentAmount] = useState(""); const [note, setNote] = useState("");
+  useEffect(() => { void loadDashboard().then((saved) => setData(saved ?? null)); }, []);
+  const calculated = useMemo(() => data ? calculateDashboard(data) : null, [data]);
+  const months = useMemo(() => [...new Set((calculated?.bills ?? []).map((bill) => monthOf(bill.bill_date)).filter(Boolean) as string[])].sort().reverse(), [calculated]);
+  const bills = useMemo(() => { if (!calculated) return []; const q = search.trim().toLowerCase(); const min = Number(minimum) || 0; return calculated.bills.filter((b) => status === "all" || b.payment_status === status).filter((b) => month === "all" || monthOf(b.bill_date) === month).filter((b) => b.outstanding_balance >= min).filter((b) => !customerKey || b.customer_name.trim().toLowerCase() === customerKey).filter((b) => !q || [b.customer_name, b.phone, b.bill_number].some((v) => v?.toLowerCase().includes(q))).sort((a, b) => sort === "customer" ? a.customer_name.localeCompare(b.customer_name) : sort === "date" ? (b.bill_date ?? "").localeCompare(a.bill_date ?? "") : b.outstanding_balance - a.outstanding_balance); }, [calculated, customerKey, minimum, month, search, sort, status]);
+  const summary = useMemo(() => { const pending = bills.filter((b) => b.outstanding_balance > 0); return { outstanding: pending.reduce((sum, b) => sum + b.outstanding_balance, 0), pending: pending.length, customers: new Set(pending.map((b) => b.customer_name.trim().toLowerCase())).size, collected: bills.some((b) => b.amount_paid !== null) ? bills.reduce((sum, b) => sum + (b.amount_paid ?? 0), 0) : null }; }, [bills]);
+  const customers = useMemo(() => groupCustomers(month === "all" ? calculated?.bills ?? [] : bills).filter((c) => !search || c.customer_name.toLowerCase().includes(search.toLowerCase())).slice(0, 8), [bills, calculated?.bills, month, search]);
+  const trend = useMemo(() => months.slice().reverse().map((key) => ({ key, value: (calculated?.bills ?? []).filter((b) => monthOf(b.bill_date) === key).reduce((sum, b) => sum + b.outstanding_balance, 0) })), [calculated?.bills, months]);
+  const current = calculated?.customers.find((c) => c.customer_key === customerKey); const notes = data?.notes.filter((item) => item.customer_key === customerKey) ?? []; const totalPages = Math.max(1, Math.ceil(bills.length / pageSize)); const paged = bills.slice((page - 1) * pageSize, page * pageSize);
+  const update = (change: (current: DashboardData) => DashboardData) => { if (!data) return; const next = change(data); setData(next); void saveDashboard(next); };
+  const navigate = (next: View) => { setView(next); setPage(1); };
+  const chooseCustomer = (customer: Customer) => { setCustomerKey(customer.customer_key); navigate("bills"); };
+  function pay(full: boolean) { if (!paymentBill || !calculated) return; const actual = calculated.bills.find((b) => b.record_id === paymentBill.record_id); const value = full ? actual?.outstanding_balance ?? 0 : Number(paymentAmount); if (!Number.isFinite(value) || value <= 0 || value > (actual?.outstanding_balance ?? 0)) return; if (full && !window.confirm("Mark this bill as fully paid? This records a local payment adjustment.")) return; const adjustment: PaymentAdjustment = { id: crypto.randomUUID(), bill_record_id: paymentBill.record_id, amount: value, recorded_at: new Date().toISOString() }; update((state) => ({ ...state, adjustments: [...state.adjustments, adjustment] })); setPaymentBill(null); setPaymentAmount(""); }
+  function addNote() { if (!customerKey || !note.trim()) return; const entry: CustomerNote = { id: crypto.randomUUID(), customer_key: customerKey, text: note.trim(), created_at: new Date().toISOString() }; update((state) => ({ ...state, notes: [...state.notes, entry] })); setNote(""); }
+  function csv() { const rows = [["Bill", "Date", "Customer", "Phone", "Address", "Total", "Paid", "Outstanding", "Status"], ...bills.map((b) => [b.bill_number, b.bill_date, b.customer_name, b.phone, b.address, b.total_amount, b.amount_paid, b.outstanding_balance, b.payment_status])]; const blob = new Blob([rows.map((row) => row.map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`).join(",")).join("\n")], { type: "text/csv" }); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = "pending-bills.csv"; link.click(); URL.revokeObjectURL(url); }
+  if (!data || !calculated) return <main className="grid min-h-screen place-items-center bg-[#eef2f9] p-6"><div className="max-w-md rounded-3xl bg-white p-8 text-center shadow-xl"><div className="mx-auto grid size-12 place-items-center rounded-2xl bg-indigo-100 font-bold text-indigo-700">S</div><h1 className="mt-5 text-2xl font-bold">No dashboard yet</h1><p className="mt-2 text-sm text-slate-500">Upload a workbook and generate a dashboard to start tracking balances.</p><Button className="mt-6" onClick={() => router.push("/")}>Go to upload</Button></div></main>;
+  return <main className="min-h-screen bg-[#eef2f9] text-slate-900"><div className="flex min-h-screen"><aside className="hidden w-64 shrink-0 flex-col bg-[#111a37] p-4 text-slate-300 lg:flex"><Brand/><p className="mt-12 px-3 text-[11px] font-semibold uppercase tracking-[.2em] text-slate-500">Workspace</p><nav className="mt-3 space-y-1">{(["overview", "customers", "bills"] as View[]).map((item) => <button className={`w-full rounded-xl px-3 py-2.5 text-left text-sm font-medium ${view === item ? "bg-indigo-500 text-white shadow-lg" : "hover:bg-white/5"}`} key={item} onClick={() => navigate(item)} type="button">{item === "bills" ? "▤  Pending bills" : item === "customers" ? "◎  Customers" : "◫  Overview"}</button>)}</nav><p className="mt-auto rounded-2xl bg-white/5 p-4 text-sm leading-6 text-slate-400">Your workbook and local payment updates stay in this browser.</p></aside><section className="min-w-0 flex-1"><header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200/70 bg-[#eef2f9]/90 px-4 py-4 backdrop-blur sm:px-8"><div className="flex items-center gap-3"><div className="lg:hidden"><Brand/></div><div className="hidden lg:block"><p className="text-sm font-medium text-indigo-600">Customer outstanding</p><h1 className="text-xl font-bold">Financial workspace</h1></div><select className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-sm lg:hidden" onChange={(e) => navigate(e.target.value as View)} value={view}><option value="overview">Overview</option><option value="customers">Customers</option><option value="bills">Pending bills</option></select></div><Button className="border-slate-200 bg-white text-slate-700" onClick={() => { void clearDashboard().then(() => router.push("/")); }} variant="outline">Clear workbook</Button></header><div className="mx-auto max-w-7xl px-4 py-7 sm:px-8"><div className="mb-7 flex flex-col justify-between gap-4 md:flex-row md:items-end"><div><p className="text-sm font-medium text-indigo-600">Blue Basket Laundry</p><h2 className="mt-1 text-3xl font-bold tracking-tight">Outstanding at a glance</h2><p className="mt-2 text-sm text-slate-500">Payments, balances, and follow-ups in one place.</p></div><label className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-sm">Month <select className="bg-transparent text-slate-900 outline-none" onChange={(e) => { setMonth(e.target.value); setPage(1); }} value={month}><option value="all">All time</option>{months.map((item) => <option key={item} value={item}>{monthName(item)}</option>)}</select></label></div><section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><Card label="Total outstanding" value={money(summary.outstanding)} detail={`${summary.pending} pending bill${summary.pending === 1 ? "" : "s"}`} color="indigo"/><Card label="Customers owing" value={String(summary.customers)} detail="With active balances" color="sky"/><Card label="Amount collected" value={money(summary.collected)} detail="Available payment records" color="violet"/><Card label="Highest balance" value={money(customers[0]?.outstanding_balance ?? 0)} detail={customers[0]?.customer_name ?? "No pending balances"} color="rose"/></section>{view === "overview" && <><section className="mt-6 grid gap-6 xl:grid-cols-[1.45fr_.85fr]"><Trend trend={trend}/><Priority customers={customers.slice(0, 5)} onChoose={chooseCustomer}/></section><CustomerTable customers={customers} onChoose={chooseCustomer} title="Highest outstanding customers"/></>}{view === "customers" && <CustomerTable customers={customers} onChoose={chooseCustomer} title="Customers with outstanding balances"/>}{view === "bills" && <><Filters minimum={minimum} onMinimum={(v) => { setMinimum(v); setPage(1); }} onSearch={(v) => { setSearch(v); setPage(1); }} onSort={setSort} onStatus={(v) => { setStatus(v); setPage(1); }} search={search} sort={sort} status={status}/><div className="mt-4 flex justify-between gap-3 text-sm text-slate-500"><span>{bills.length} bills shown{current ? ` for ${current.customer_name}` : ""}</span><div><Button onClick={csv} size="sm" variant="outline">Export CSV</Button>{customerKey && <Button onClick={() => setCustomerKey(null)} size="sm" variant="ghost">Clear customer</Button>}</div></div><BillTable bills={paged} onPay={setPaymentBill}/><div className="mt-4 flex justify-between text-sm text-slate-500"><span>Page {page} of {totalPages}</span><div className="space-x-2"><Button disabled={page === 1} onClick={() => setPage(page - 1)} size="sm" variant="outline">Previous</Button><Button disabled={page === totalPages} onClick={() => setPage(page + 1)} size="sm" variant="outline">Next</Button></div></div></>}{customerKey && <Notes customer={current} items={notes} note={note} onAdd={addNote} onChange={setNote}/>}</div></section></div>{paymentBill && <Payment bill={paymentBill} onCancel={() => setPaymentBill(null)} onFull={() => pay(true)} onPartial={() => pay(false)} onValue={setPaymentAmount} value={paymentAmount}/>}</main>;
 }
 
-function Metric({ label, value }: { label: string; value: string }) { return <div className="rounded-lg border border-zinc-200 bg-white p-5"><p className="text-sm text-zinc-500">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></div>; }
-function CustomerTable({ customers, onSelect }: { customers: ReturnType<typeof calculateDashboard>["customers"]; onSelect: (customer: ReturnType<typeof calculateDashboard>["customers"][number]) => void }) { return <section className="mt-6 overflow-x-auto rounded-lg border border-zinc-200 bg-white"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-zinc-50 text-zinc-600"><tr><th className="p-3">Customer</th><th className="p-3">Phone</th><th className="p-3">Address</th><th className="p-3">Outstanding</th><th className="p-3">Pending bills</th><th className="p-3">Oldest bill</th></tr></thead><tbody>{customers.map((customer) => <tr className="border-t" key={customer.customer_key} onClick={() => onSelect(customer)}><td className="p-3 font-medium">{customer.customer_name}</td><td className="p-3">{customer.phone ?? "—"}</td><td className="p-3">{customer.address ?? "—"}</td><td className="p-3 font-semibold">{currency(customer.outstanding_balance)}</td><td className="p-3">{customer.pending_bills}</td><td className="p-3">{customer.oldest_pending_bill_date ?? "—"}</td></tr>)}</tbody></table></section>; }
-function BillTable({ bills, onPayment }: { bills: Bill[]; onPayment: (bill: Bill) => void }) { return <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-zinc-50 text-zinc-600"><tr>{["Bill", "Date", "Customer", "Phone", "Address", "Total", "Paid", "Outstanding", "Status", ""].map((label) => <th className="p-3" key={label}>{label}</th>)}</tr></thead><tbody>{bills.map((bill) => <tr className="border-t" key={bill.record_id}><td className="p-3">{bill.bill_number ?? "—"}</td><td className="p-3">{bill.bill_date ?? "—"}</td><td className="p-3">{bill.customer_name}</td><td className="p-3">{bill.phone ?? "—"}</td><td className="p-3">{bill.address ?? "—"}</td><td className="p-3">{currency(bill.total_amount)}</td><td className="p-3">{currency(bill.amount_paid)}</td><td className="p-3 font-semibold">{currency(bill.outstanding_balance)}</td><td className="p-3 capitalize">{bill.payment_status}</td><td className="p-3">{bill.outstanding_balance > 0 && <Button onClick={() => onPayment(bill)} size="sm" variant="outline">Payment</Button>}</td></tr>)}</tbody></table></div>; }
-function PaymentDialog({ bill, value, onValueChange, onFull, onPartial, onCancel }: { bill: Bill; value: string; onValueChange: (value: string) => void; onFull: () => void; onPartial: () => void; onCancel: () => void }) { return <div className="fixed inset-0 flex items-center justify-center bg-black/30 p-4"><div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl"><h2 className="text-lg font-semibold">Record payment</h2><p className="mt-2 text-sm text-zinc-600">Bill {bill.bill_number ?? "—"}: {currency(bill.outstanding_balance)} remaining.</p><input className="mt-4 w-full rounded border border-zinc-300 px-3 py-2" min="0" onChange={(event: ChangeEvent<HTMLInputElement>) => onValueChange(event.target.value)} placeholder="Partial payment amount" type="number" value={value} /><div className="mt-5 flex flex-wrap gap-2"><Button onClick={onPartial} variant="outline">Record partial payment</Button><Button onClick={onFull}>Mark fully paid</Button><Button onClick={onCancel} variant="ghost">Cancel</Button></div></div></div>; }
+function groupCustomers(bills: Bill[]): Customer[] { const groups = new Map<string, Bill[]>(); bills.filter((b) => b.outstanding_balance > 0).forEach((b) => { const key = b.customer_name.trim().toLowerCase(); groups.set(key, [...(groups.get(key) ?? []), b]); }); return [...groups.entries()].map(([customer_key, rows]) => ({ customer_key, customer_name: rows[0].customer_name, phone: rows.find((b) => b.phone)?.phone ?? null, address: rows.find((b) => b.address)?.address ?? null, outstanding_balance: rows.reduce((sum, b) => sum + b.outstanding_balance, 0), pending_bills: rows.length, oldest_pending_bill_date: rows.map((b) => b.bill_date).filter(Boolean).sort()[0] ?? null })).sort((a, b) => b.outstanding_balance - a.outstanding_balance); }
+function Brand() { return <div className="flex items-center gap-3"><span className="grid size-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-400 to-cyan-300 font-bold text-slate-950">S</span><span><b className="block text-white">Smart Sheet</b><small className="text-slate-400">Assistant</small></span></div>; }
+function Card({ label, value, detail, color }: { label: string; value: string; detail: string; color: string }) { const colors: Record<string, string> = { indigo: "from-indigo-500 to-violet-500", sky: "from-sky-500 to-cyan-400", violet: "from-violet-500 to-fuchsia-500", rose: "from-rose-500 to-orange-400" }; return <div className="relative overflow-hidden rounded-2xl bg-white p-5 shadow-[0_12px_28px_-18px_rgba(15,23,42,.4)]"><div className={`absolute right-0 top-0 h-1 w-24 bg-gradient-to-r ${colors[color]}`}/><p className="text-sm text-slate-500">{label}</p><p className="mt-3 text-2xl font-bold">{value}</p><p className="mt-2 truncate text-xs text-slate-400">{detail}</p></div>; }
+function Trend({ trend }: { trend: { key: string; value: number }[] }) { const max = Math.max(...trend.map((item) => item.value), 1); return <section className="rounded-2xl bg-white p-6 shadow-[0_12px_28px_-18px_rgba(15,23,42,.4)]"><h3 className="font-semibold">Month-wise outstanding</h3><p className="mt-1 text-sm text-slate-500">Open balances by bill date.</p><div className="mt-8 flex h-40 items-end gap-3">{trend.length ? trend.map((item) => <div className="flex flex-1 flex-col items-center gap-2" key={item.key}><div className="flex h-28 w-full items-end"><div className="w-full rounded-t-lg bg-gradient-to-t from-indigo-600 to-cyan-400" style={{ height: `${Math.max(item.value / max * 100, 4)}%` }} title={`${monthName(item.key)}: ${money(item.value)}`}/></div><small className="text-slate-400">{monthName(item.key).split(" ")[0]}</small></div>) : <p className="text-sm text-slate-500">No dated bills available.</p>}</div></section>; }
+function Priority({ customers, onChoose }: { customers: Customer[]; onChoose: (c: Customer) => void }) { return <section className="rounded-2xl bg-[#18254b] p-6 text-white shadow-xl"><p className="text-sm text-cyan-300">Priority follow-up</p><h3 className="mt-1 text-xl font-bold">Highest balances</h3><div className="mt-5 space-y-2">{customers.map((c, i) => <button className="flex w-full justify-between rounded-xl bg-white/5 px-3 py-2.5 text-left text-sm hover:bg-white/10" key={c.customer_key} onClick={() => onChoose(c)} type="button"><span>{i + 1}. {c.customer_name}</span><b className="text-cyan-200">{money(c.outstanding_balance)}</b></button>)}</div></section>; }
+function CustomerTable({ customers, onChoose, title }: { customers: Customer[]; onChoose: (c: Customer) => void; title: string }) { return <section className="mt-6 overflow-x-auto rounded-2xl bg-white shadow-[0_12px_28px_-18px_rgba(15,23,42,.4)]"><div className="p-5"><h3 className="font-semibold">{title}</h3><p className="mt-1 text-sm text-slate-500">Select a customer for their bills and notes.</p></div><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Customer", "Phone", "Address", "Outstanding", "Pending bills", "Oldest bill", ""].map((x, i) => <th className="px-5 py-3" key={`${x}${i}`}>{x}</th>)}</tr></thead><tbody>{customers.map((c) => <tr className="border-t border-slate-100 hover:bg-indigo-50/30" key={c.customer_key}><td className="px-5 py-4 font-semibold">{c.customer_name}</td><td className="px-5 py-4 text-slate-500">{c.phone ?? "—"}</td><td className="px-5 py-4 text-slate-500">{c.address ?? "—"}</td><td className="px-5 py-4 font-bold text-indigo-700">{money(c.outstanding_balance)}</td><td className="px-5 py-4">{c.pending_bills}</td><td className="px-5 py-4">{c.oldest_pending_bill_date ?? "—"}</td><td className="px-5 py-4"><Button onClick={() => onChoose(c)} size="sm" variant="outline">View</Button></td></tr>)}</tbody></table></section>; }
+function Filters({ search, status, minimum, sort, onSearch, onStatus, onMinimum, onSort }: { search: string; status: string; minimum: string; sort: Sort; onSearch: (v: string) => void; onStatus: (v: string) => void; onMinimum: (v: string) => void; onSort: (v: Sort) => void }) { const style = "rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"; return <section className="grid gap-3 rounded-2xl bg-white p-4 shadow-sm md:grid-cols-4"><input className={style} onChange={(e) => onSearch(e.target.value)} placeholder="Search customer, phone, bill" value={search}/><select className={style} onChange={(e) => onStatus(e.target.value)} value={status}><option value="pending">Pending</option><option value="paid">Paid</option><option value="all">All statuses</option></select><input className={style} min="0" onChange={(e) => onMinimum(e.target.value)} placeholder="Minimum outstanding" type="number" value={minimum}/><select className={style} onChange={(e) => onSort(e.target.value as Sort)} value={sort}><option value="outstanding">Highest outstanding</option><option value="date">Newest bill date</option><option value="customer">Customer name</option></select></section>; }
+function BillTable({ bills, onPay }: { bills: Bill[]; onPay: (b: Bill) => void }) { return <div className="mt-4 overflow-x-auto rounded-2xl bg-white shadow-[0_12px_28px_-18px_rgba(15,23,42,.4)]"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>{["Bill", "Date", "Customer", "Phone", "Address", "Total", "Paid", "Outstanding", "Status", ""].map((x, i) => <th className="px-4 py-3" key={`${x}${i}`}>{x}</th>)}</tr></thead><tbody>{bills.map((b) => <tr className="border-t border-slate-100 hover:bg-indigo-50/30" key={b.record_id}><td className="px-4 py-4">{b.bill_number ?? "—"}</td><td className="px-4 py-4">{b.bill_date ?? "—"}</td><td className="px-4 py-4 font-semibold">{b.customer_name}</td><td className="px-4 py-4">{b.phone ?? "—"}</td><td className="px-4 py-4">{b.address ?? "—"}</td><td className="px-4 py-4">{money(b.total_amount)}</td><td className="px-4 py-4">{money(b.amount_paid)}</td><td className="px-4 py-4 font-bold text-indigo-700">{money(b.outstanding_balance)}</td><td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${b.payment_status === "paid" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{b.payment_status}</span></td><td className="px-4 py-4">{b.outstanding_balance > 0 && <Button onClick={() => onPay(b)} size="sm" variant="outline">Payment</Button>}</td></tr>)}</tbody></table></div>; }
+function Notes({ customer, items, note, onChange, onAdd }: { customer?: Customer; items: CustomerNote[]; note: string; onChange: (v: string) => void; onAdd: () => void }) { return <section className="mt-6 rounded-2xl bg-white p-5 shadow-sm"><p className="text-sm text-indigo-600">Customer follow-up</p><h3 className="mt-1 font-semibold">Notes for {customer?.customer_name ?? "customer"}</h3><div className="mt-4 flex gap-2"><input className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm" onChange={(e) => onChange(e.target.value)} placeholder="Add a dated follow-up note" value={note}/><Button onClick={onAdd}>Add note</Button></div><div className="mt-4 space-y-2">{items.map((x) => <p className="rounded-xl bg-slate-50 px-3 py-2 text-sm" key={x.id}>{x.text}<small className="ml-2 text-slate-400">{new Date(x.created_at).toLocaleString()}</small></p>)}</div></section>; }
+function Payment({ bill, value, onValue, onPartial, onFull, onCancel }: { bill: Bill; value: string; onValue: (v: string) => void; onPartial: () => void; onFull: () => void; onCancel: () => void }) { return <div className="fixed inset-0 z-20 grid place-items-center bg-slate-950/45 p-4 backdrop-blur-sm"><div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"><p className="text-sm text-indigo-600">Payment update</p><h2 className="mt-1 text-xl font-bold">Record payment</h2><p className="mt-3 text-sm text-slate-500">Bill {bill.bill_number ?? "—"} has <b>{money(bill.outstanding_balance)}</b> remaining.</p><input className="mt-5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5" min="0" onChange={(e: ChangeEvent<HTMLInputElement>) => onValue(e.target.value)} placeholder="Partial payment amount" type="number" value={value}/><div className="mt-5 flex flex-wrap gap-2"><Button onClick={onPartial} variant="outline">Record partial payment</Button><Button onClick={onFull}>Mark fully paid</Button><Button onClick={onCancel} variant="ghost">Cancel</Button></div></div></div>; }

@@ -240,13 +240,13 @@ export default function Home() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-6 py-16">
-      <section className="w-full max-w-2xl rounded-xl border border-zinc-200 bg-white p-8 shadow-sm sm:p-10">
-        <p className="text-sm font-medium text-zinc-500">Spreadsheet analysis</p>
+    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_#dbeafe,_transparent_31%),radial-gradient(circle_at_bottom_right,_#cffafe,_transparent_28%),#f4f7fb] px-4 py-10 sm:px-6 sm:py-16">
+      <section className="mx-auto w-full max-w-2xl rounded-3xl border border-white/80 bg-white/90 p-6 shadow-2xl shadow-indigo-950/10 backdrop-blur sm:p-10">
+        <p className="text-sm font-semibold text-indigo-600">Spreadsheet analysis</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight text-zinc-950 sm:text-4xl">
           Smart Sheet Assistant
         </h1>
-        <p className="mt-3 text-zinc-600">
+        <p className="mt-3 text-slate-600">
           Upload a business spreadsheet to prepare it for analysis. Your file stays
           in memory for this upload step.
         </p>

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Smart Sheet Assistant",
-  description: "Excel-to-business-intelligence platform for SMEs.",
+  title: "Blue Basket Customer Accounts",
+  description: "Customer outstanding and payment management for Blue Basket Laundry.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

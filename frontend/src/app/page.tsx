@@ -1,6 +1,7 @@
 "use client";
 
 import { ChangeEvent, DragEvent, FormEvent, useRef, useState } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
@@ -175,13 +176,15 @@ export default function Home() {
         );
       }
 
-      setUploadResult(payload as UploadResponse);
-      const firstSheet = (payload as UploadResponse).inspection.sheets[0];
-      setMappings(
-        Object.fromEntries(firstSheet?.columns.map((column) => [column.name, defaultMapping(column)]) ?? []),
+      const uploaded = payload as UploadResponse;
+      const firstSheet = uploaded.inspection.sheets[0];
+      const detectedMappings = Object.fromEntries(
+        firstSheet?.columns.map((column) => [column.name, defaultMapping(column)]) ?? [],
       );
+      setUploadResult(uploaded);
+      setMappings(detectedMappings);
       setUploadState("success");
-      setMessage("File received successfully.");
+      void generateDashboard(uploaded, firstSheet, detectedMappings);
     } catch (error) {
       setUploadState("error");
       setMessage(
@@ -201,17 +204,21 @@ export default function Home() {
     setMappings(Object.fromEntries(sheet.columns.map((column) => [column.name, defaultMapping(column)])));
   }
 
-  async function generateDashboard() {
-    if (!uploadResult || !selectedSheet || !apiBaseUrl || isProcessing) return;
+  async function generateDashboard(
+    result = uploadResult,
+    sheet = selectedSheet,
+    selectedMappings = mappings,
+  ) {
+    if (!result || !sheet || !apiBaseUrl || isProcessing) return;
     setIsProcessing(true);
     setMessage(null);
     try {
       const response = await fetch(
-        `${apiBaseUrl.replace(/\/$/, "")}/api/v1/uploads/${uploadResult.upload_id}/process`,
+        `${apiBaseUrl.replace(/\/$/, "")}/api/v1/uploads/${result.upload_id}/process`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sheet_name: selectedSheet.name, mappings }),
+          body: JSON.stringify({ sheet_name: sheet.name, mappings: selectedMappings }),
         },
       );
       const payload: unknown = await response.json();
@@ -233,23 +240,27 @@ export default function Home() {
       });
       router.push("/dashboard");
     } catch (error) {
+      setUploadState("error");
       setMessage(error instanceof Error ? error.message : "The dashboard could not be generated.");
     } finally {
       setIsProcessing(false);
     }
   }
 
+  if (isProcessing) {
+    return <GenerationLoader />;
+  }
+
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_#dbeafe,_transparent_31%),radial-gradient(circle_at_bottom_right,_#cffafe,_transparent_28%),#f4f7fb] px-4 py-10 sm:px-6 sm:py-16">
-      <section className="mx-auto w-full max-w-2xl rounded-3xl border border-white/80 bg-white/90 p-6 shadow-2xl shadow-indigo-950/10 backdrop-blur sm:p-10">
-        <p className="text-sm font-semibold text-indigo-600">Spreadsheet analysis</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-zinc-950 sm:text-4xl">
-          Smart Sheet Assistant
-        </h1>
-        <p className="mt-3 text-slate-600">
-          Upload a business spreadsheet to prepare it for analysis. Your file stays
-          in memory for this upload step.
-        </p>
+    <main className="min-h-screen bg-[#F5F7FA] px-4 py-10 sm:px-6 sm:py-16">
+      <section className="mx-auto w-full max-w-2xl border border-[#E2E7ED] bg-white p-6 shadow-sm sm:p-10">
+        <div className="border-b border-[#E2E7ED] pb-7 text-center">
+          <div className="mx-auto flex w-fit items-center justify-center bg-white px-3 py-2">
+            <Image alt="Blue Basket Laundry" height={60} priority src="/logo.png" width={180} />
+          </div>
+          <h1 className="mt-5 text-3xl font-semibold tracking-tight text-[#080D3B] sm:text-4xl">Blue Basket Customer Accounts</h1>
+          <p className="mt-2 text-sm text-[#687386] sm:text-base">Customer outstanding and payment management.</p>
+        </div>
 
         <form className="mt-8 space-y-5" onSubmit={handleUpload}>
           <input
@@ -263,8 +274,8 @@ export default function Home() {
           <div
             className={`rounded-lg border-2 border-dashed p-8 text-center transition-colors ${
               isDragging
-                ? "border-zinc-900 bg-zinc-100"
-                : "border-zinc-300 bg-zinc-50"
+                ? "border-[#32BCE0] bg-[#F5F7FA]"
+                : "border-[#E2E7ED] bg-[#F5F7FA]"
             }`}
             onDragEnter={(event) => {
               event.preventDefault();
@@ -274,10 +285,8 @@ export default function Home() {
             onDragOver={(event) => event.preventDefault()}
             onDrop={handleDrop}
           >
-            <p className="font-medium text-zinc-900">
-              Drag and drop a spreadsheet here
-            </p>
-            <p className="mt-1 text-sm text-zinc-600">
+            <p className="font-medium text-[#202938]">Upload customer accounts</p>
+            <p className="mt-1 text-sm text-[#687386]">
               XLSX, XLS, or CSV files up to 10 MB
             </p>
             <Button
@@ -312,7 +321,7 @@ export default function Home() {
           )}
 
           <Button
-            className="w-full"
+            className="w-full bg-[#080D3B] text-white hover:bg-[#10185a]"
             disabled={!selectedFile || uploadState === "uploading"}
             type="submit"
           >
@@ -334,7 +343,7 @@ export default function Home() {
         )}
 
         {uploadResult && (
-          <section className="mt-8 border-t border-zinc-200 pt-8" aria-labelledby="inspection-title">
+          <section className="hidden" aria-labelledby="inspection-title">
             <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <p className="text-sm font-medium text-zinc-500">Upload received</p>
@@ -491,5 +500,19 @@ function QualityMetric({ label, value }: { label: string; value: number | string
       <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">{label}</p>
       <p className="mt-1 text-lg font-semibold text-zinc-900">{value}</p>
     </div>
+  );
+}
+
+function GenerationLoader() {
+  return (
+    <main className="grid min-h-screen place-items-center bg-[#f6f7f9] px-6">
+      <section className="w-full max-w-sm border border-[#E2E7ED] bg-white p-8 text-center shadow-sm">
+        <Image alt="Blue Basket Laundry" className="mx-auto" height={40} priority src="/logo.png" width={120} />
+        <div className="mx-auto mt-7 size-10 animate-spin rounded-full border-4 border-[#E2E7ED] border-t-[#32BCE0]" />
+        <p className="mt-6 text-sm font-medium text-[#080D3B]">Creating dashboard</p>
+        <h1 className="mt-2 text-xl font-semibold tracking-tight text-[#202938]">Preparing your spreadsheet data</h1>
+        <p className="mt-3 text-sm leading-6 text-[#687386]">We are organising bills, balances, and customer information.</p>
+      </section>
+    </main>
   );
 }

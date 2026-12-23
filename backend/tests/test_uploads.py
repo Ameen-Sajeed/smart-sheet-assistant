@@ -178,6 +178,39 @@ class UploadEndpointTests(TestCase):
         self.assertEqual(dashboard["customers"][0]["customer_name"], "Acme")
         self.assertEqual(dashboard["customers"][0]["outstanding_balance"], 75)
 
+    def test_outstanding_totals_reconcile_across_multiple_customer_bills(self) -> None:
+        contents = (
+            b"Bill Number,Customer,Total,Paid\n"
+            b"A-1,Acme,100,20\n"
+            b"A-2,Acme,50,10\n"
+            b"B-1,Bright,75,25\n"
+            b"C-1,Cedar,40,40\n"
+        )
+        upload = self.post_file("multiple-customers.csv", contents, "text/csv")
+        response = self.client.post(
+            f"/api/v1/uploads/{upload.json()['upload_id']}/process",
+            json={
+                "sheet_name": "CSV",
+                "mappings": {
+                    "Bill Number": "identifier",
+                    "Customer": "customer",
+                    "Total": "total_amount",
+                    "Paid": "amount_paid",
+                },
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        dashboard = response.json()
+        self.assertEqual(dashboard["metrics"]["total_outstanding"], 170)
+        self.assertEqual(dashboard["metrics"]["pending_bills"], 3)
+        self.assertEqual(
+            sum(customer["outstanding_balance"] for customer in dashboard["customers"]),
+            dashboard["metrics"]["total_outstanding"],
+        )
+        self.assertEqual(dashboard["customers"][0]["customer_name"], "Acme")
+        self.assertEqual(dashboard["customers"][0]["outstanding_balance"], 120)
+
     def test_requires_customer_and_amount_or_balance_mapping(self) -> None:
         upload = self.post_file("outstanding.csv", b"Customer,Total\nAcme,10\n", "text/csv")
 

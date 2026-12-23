@@ -11,6 +11,30 @@ type UploadResponse = {
   original_filename: string;
   extension: string;
   size_bytes: number;
+  inspection: WorkbookInspection;
+};
+
+type ColumnInspection = {
+  name: string;
+  inferred_type: string;
+  suggested_role: string | null;
+  missing_values: number;
+  is_empty: boolean;
+  sample_values: unknown[];
+};
+
+type SheetInspection = {
+  name: string;
+  header_row: number | null;
+  row_count: number;
+  column_count: number;
+  duplicate_rows: number;
+  columns: ColumnInspection[];
+  preview_rows: Record<string, unknown>[];
+};
+
+type WorkbookInspection = {
+  sheets: SheetInspection[];
 };
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -34,6 +58,7 @@ export default function Home() {
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [message, setMessage] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<UploadResponse | null>(null);
+  const [selectedSheetIndex, setSelectedSheetIndex] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
   function selectFile(file: File | undefined) {
@@ -51,6 +76,7 @@ export default function Home() {
     setUploadState("idle");
     setMessage(null);
     setUploadResult(null);
+    setSelectedSheetIndex(0);
   }
 
   function handleFileInput(event: ChangeEvent<HTMLInputElement>) {
@@ -68,6 +94,7 @@ export default function Home() {
     setUploadState("idle");
     setMessage(null);
     setUploadResult(null);
+    setSelectedSheetIndex(0);
 
     if (inputRef.current) {
       inputRef.current.value = "";
@@ -134,6 +161,8 @@ export default function Home() {
       );
     }
   }
+
+  const selectedSheet = uploadResult?.inspection.sheets[selectedSheetIndex];
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-6 py-16">
@@ -230,28 +259,156 @@ export default function Home() {
         )}
 
         {uploadResult && (
-          <dl className="mt-5 grid gap-3 rounded-lg bg-zinc-50 p-4 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-zinc-500">File</dt>
-              <dd className="mt-1 break-all font-medium text-zinc-900">
-                {uploadResult.original_filename}
-              </dd>
+          <section className="mt-8 border-t border-zinc-200 pt-8" aria-labelledby="inspection-title">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-sm font-medium text-zinc-500">Upload received</p>
+                <h2 id="inspection-title" className="text-xl font-semibold text-zinc-950">
+                  Data inspection
+                </h2>
+              </div>
+              <p className="text-sm text-zinc-600">
+                {uploadResult.inspection.sheets.length} detected sheet
+                {uploadResult.inspection.sheets.length === 1 ? "" : "s"}
+              </p>
             </div>
-            <div>
-              <dt className="text-zinc-500">Size</dt>
-              <dd className="mt-1 font-medium text-zinc-900">
-                {formatFileSize(uploadResult.size_bytes)}
-              </dd>
+
+            <dl className="mt-5 grid gap-3 rounded-lg bg-zinc-50 p-4 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-zinc-500">File</dt>
+                <dd className="mt-1 break-all font-medium text-zinc-900">
+                  {uploadResult.original_filename}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-zinc-500">Size</dt>
+                <dd className="mt-1 font-medium text-zinc-900">
+                  {formatFileSize(uploadResult.size_bytes)}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-zinc-500">Upload ID</dt>
+                <dd className="mt-1 break-all font-mono text-xs text-zinc-900">
+                  {uploadResult.upload_id}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="mt-6 flex flex-wrap gap-2" role="tablist" aria-label="Workbook sheets">
+              {uploadResult.inspection.sheets.map((sheet, index) => (
+                <Button
+                  aria-selected={index === selectedSheetIndex}
+                  key={sheet.name}
+                  onClick={() => setSelectedSheetIndex(index)}
+                  role="tab"
+                  size="sm"
+                  type="button"
+                  variant={index === selectedSheetIndex ? "default" : "outline"}
+                >
+                  {sheet.name}
+                </Button>
+              ))}
             </div>
-            <div className="sm:col-span-2">
-              <dt className="text-zinc-500">Upload ID</dt>
-              <dd className="mt-1 break-all font-mono text-xs text-zinc-900">
-                {uploadResult.upload_id}
-              </dd>
-            </div>
-          </dl>
+
+            {selectedSheet && (
+              <div className="mt-5 space-y-6" role="tabpanel">
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <QualityMetric label="Records" value={selectedSheet.row_count} />
+                  <QualityMetric label="Columns" value={selectedSheet.column_count} />
+                  <QualityMetric
+                    label="Header row"
+                    value={selectedSheet.header_row ?? "Not detected"}
+                  />
+                  <QualityMetric label="Duplicate rows" value={selectedSheet.duplicate_rows} />
+                </div>
+
+                {selectedSheet.columns.length > 0 ? (
+                  <>
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-900">Column profile</h3>
+                      <div className="mt-3 overflow-x-auto rounded-lg border border-zinc-200">
+                        <table className="w-full min-w-[640px] text-left text-sm">
+                          <thead className="bg-zinc-50 text-zinc-600">
+                            <tr>
+                              <th className="px-4 py-3 font-medium">Column</th>
+                              <th className="px-4 py-3 font-medium">Type</th>
+                              <th className="px-4 py-3 font-medium">Suggested role</th>
+                              <th className="px-4 py-3 font-medium">Missing</th>
+                              <th className="px-4 py-3 font-medium">Sample values</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedSheet.columns.map((column) => (
+                              <tr className="border-t border-zinc-100" key={column.name}>
+                                <td className="px-4 py-3 font-medium text-zinc-900">{column.name}</td>
+                                <td className="px-4 py-3 capitalize text-zinc-700">
+                                  {column.inferred_type}
+                                </td>
+                                <td className="px-4 py-3 capitalize text-zinc-700">
+                                  {column.suggested_role ?? "—"}
+                                </td>
+                                <td className="px-4 py-3 text-zinc-700">
+                                  {column.is_empty ? "Empty" : column.missing_values}
+                                </td>
+                                <td className="max-w-64 px-4 py-3 text-zinc-700">
+                                  {column.sample_values.map(String).join(", ") || "—"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-900">Data preview</h3>
+                      <div className="mt-3 overflow-x-auto rounded-lg border border-zinc-200">
+                        <table className="w-full min-w-[640px] text-left text-sm">
+                          <thead className="bg-zinc-50 text-zinc-600">
+                            <tr>
+                              {selectedSheet.columns.map((column) => (
+                                <th className="px-4 py-3 font-medium" key={column.name}>
+                                  {column.name}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedSheet.preview_rows.map((row, rowIndex) => (
+                              <tr className="border-t border-zinc-100" key={rowIndex}>
+                                {selectedSheet.columns.map((column) => (
+                                  <td className="max-w-64 truncate px-4 py-3 text-zinc-700" key={column.name}>
+                                    {row[column.name] === null || row[column.name] === undefined
+                                      ? "—"
+                                      : String(row[column.name])}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                    A tabular header could not be detected in this sheet.
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
         )}
       </section>
     </main>
+  );
+}
+
+function QualityMetric({ label, value }: { label: string; value: number | string }) {
+  return (
+    <div className="rounded-lg bg-zinc-50 p-3">
+      <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">{label}</p>
+      <p className="mt-1 text-lg font-semibold text-zinc-900">{value}</p>
+    </div>
   );
 }

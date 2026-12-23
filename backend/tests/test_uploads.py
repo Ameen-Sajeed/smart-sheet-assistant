@@ -4,6 +4,7 @@ from uuid import UUID
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from app.core.config import settings
 from app.main import app
@@ -14,13 +15,20 @@ class UploadEndpointTests(TestCase):
 
     @staticmethod
     def create_xlsx() -> bytes:
-        """Build a minimal ZIP archive with Excel's required workbook entries."""
+        """Build a valid workbook with a title above a generic table header."""
 
         contents = BytesIO()
-        with ZipFile(contents, "w") as workbook_archive:
-            workbook_archive.writestr("[Content_Types].xml", "<Types />")
-            workbook_archive.writestr("_rels/.rels", "<Relationships />")
-            workbook_archive.writestr("xl/workbook.xml", "<workbook />")
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = "Invoices"
+        worksheet.append(["Quarterly report"])
+        worksheet.append([])
+        worksheet.append([])
+        worksheet.append(["Invoice Number", "Invoice Date", "Customer", "Total"])
+        worksheet.append(["INV-100", "2026-01-15", "Acme", 120.50])
+        worksheet.append(["INV-101", "2026-01-16", "Bright", 80])
+        workbook.create_sheet("Notes").append(["Free-form notes"])
+        workbook.save(contents)
         return contents.getvalue()
 
     def post_file(self, filename: str, contents: bytes, content_type: str) -> object:
@@ -42,6 +50,14 @@ class UploadEndpointTests(TestCase):
         self.assertEqual(response.json()["extension"], ".xlsx")
         self.assertEqual(response.json()["size_bytes"], len(workbook))
         UUID(response.json()["upload_id"])
+        inspection = response.json()["inspection"]
+        self.assertEqual(len(inspection["sheets"]), 2)
+        invoice_sheet = inspection["sheets"][0]
+        self.assertEqual(invoice_sheet["header_row"], 4)
+        self.assertEqual(invoice_sheet["row_count"], 2)
+        self.assertEqual(invoice_sheet["columns"][0]["suggested_role"], "identifier")
+        self.assertEqual(invoice_sheet["columns"][1]["inferred_type"], "date")
+        self.assertEqual(invoice_sheet["columns"][3]["inferred_type"], "currency")
 
     def test_accepts_valid_csv_upload(self) -> None:
         contents = b"month,revenue\nJanuary,1250\n"
@@ -50,6 +66,26 @@ class UploadEndpointTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["extension"], ".csv")
         self.assertEqual(response.json()["size_bytes"], len(contents))
+        sheet = response.json()["inspection"]["sheets"][0]
+        self.assertEqual(sheet["name"], "CSV")
+        self.assertEqual(sheet["header_row"], 1)
+        self.assertEqual(sheet["columns"][1]["suggested_role"], "amount")
+
+    def test_reports_missing_values_and_duplicate_rows(self) -> None:
+        contents = (
+            b"Order ID,Order Date,Amount,Customer\n"
+            b"ORD-1,2026-01-15,10,Acme\n"
+            b"ORD-1,2026-01-15,10,Acme\n"
+            b"ORD-2,,25,Bright\n"
+        )
+        response = self.post_file("orders.csv", contents, "text/csv")
+
+        self.assertEqual(response.status_code, 201)
+        sheet = response.json()["inspection"]["sheets"][0]
+        self.assertEqual(sheet["duplicate_rows"], 1)
+        self.assertEqual(sheet["columns"][0]["suggested_role"], "identifier")
+        self.assertEqual(sheet["columns"][1]["inferred_type"], "date")
+        self.assertEqual(sheet["columns"][1]["missing_values"], 1)
 
     def test_rejects_unsupported_file_type(self) -> None:
         response = self.post_file("notes.txt", b"notes", "text/plain")

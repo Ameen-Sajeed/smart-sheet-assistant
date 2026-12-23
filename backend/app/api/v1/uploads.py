@@ -7,6 +7,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
 from app.core.config import settings
 from app.schemas.uploads import UploadResponse
+from app.services.inspection import WorkbookInspectionError, inspect_workbook
 
 
 router = APIRouter(tags=["uploads"])
@@ -146,6 +147,12 @@ async def upload_spreadsheet(file: UploadFile = File(...)) -> UploadResponse:
     try:
         contents = await read_upload(file)
         validate_contents(extension, contents)
+        inspection = inspect_workbook(contents, extension)
+    except WorkbookInspectionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
     finally:
         await file.close()
 
@@ -154,4 +161,5 @@ async def upload_spreadsheet(file: UploadFile = File(...)) -> UploadResponse:
         original_filename=filename,
         extension=extension,
         size_bytes=len(contents),
+        inspection=inspection,
     )

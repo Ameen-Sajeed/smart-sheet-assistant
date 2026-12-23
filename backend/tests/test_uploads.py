@@ -143,3 +143,47 @@ class UploadEndpointTests(TestCase):
         self.assertEqual(
             response.headers["access-control-allow-origin"], "http://localhost:3000"
         )
+
+    def test_processes_confirmed_mappings_into_customer_dashboard(self) -> None:
+        contents = (
+            b"Bill Number,Bill Date,Customer,Phone,Total,Paid,Balance\n"
+            b"A-1,2026-01-10,Acme,0500000001,100,25,75\n"
+            b"A-2,2026-01-12,Acme,0500000001,80,80,0\n"
+            b"B-1,2026-01-11,Bright,0500000002,40,0,40\n"
+        )
+        upload = self.post_file("outstanding.csv", contents, "text/csv")
+        self.assertEqual(upload.status_code, 201)
+
+        response = self.client.post(
+            f"/api/v1/uploads/{upload.json()['upload_id']}/process",
+            json={
+                "sheet_name": "CSV",
+                "mappings": {
+                    "Bill Number": "identifier",
+                    "Bill Date": "date",
+                    "Customer": "customer",
+                    "Phone": "phone",
+                    "Total": "total_amount",
+                    "Paid": "amount_paid",
+                    "Balance": "outstanding_balance",
+                },
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        dashboard = response.json()
+        self.assertEqual(dashboard["metrics"]["total_outstanding"], 115)
+        self.assertEqual(dashboard["metrics"]["pending_bills"], 2)
+        self.assertEqual(dashboard["metrics"]["customers_with_outstanding"], 2)
+        self.assertEqual(dashboard["customers"][0]["customer_name"], "Acme")
+        self.assertEqual(dashboard["customers"][0]["outstanding_balance"], 75)
+
+    def test_requires_customer_and_amount_or_balance_mapping(self) -> None:
+        upload = self.post_file("outstanding.csv", b"Customer,Total\nAcme,10\n", "text/csv")
+
+        response = self.client.post(
+            f"/api/v1/uploads/{upload.json()['upload_id']}/process",
+            json={"sheet_name": "CSV", "mappings": {"Customer": "customer"}},
+        )
+
+        self.assertEqual(response.status_code, 422)

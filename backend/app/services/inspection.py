@@ -241,3 +241,36 @@ def inspect_workbook(contents: bytes, extension: str) -> WorkbookInspection:
     return WorkbookInspection(
         sheets=[inspect_sheet(name, frame) for name, frame in workbook.items()]
     )
+
+
+def extract_sheet_records(
+    contents: bytes, extension: str, sheet_name: str
+) -> list[dict[str, Any]]:
+    """Return original values from a detected table without altering the source workbook."""
+
+    workbook = read_workbook(contents, extension)
+    frame = workbook.get(sheet_name)
+    if frame is None:
+        raise WorkbookInspectionError("The selected worksheet is no longer available.")
+
+    header_index = find_header_row(frame)
+    if header_index is None:
+        raise WorkbookInspectionError("A tabular header could not be detected in this worksheet.")
+
+    raw_headers = frame.iloc[header_index].tolist()
+    selected_indices = [
+        index for index, value in enumerate(raw_headers) if not is_missing(value)
+    ]
+    headers: list[str] = []
+    seen_headers: dict[str, int] = {}
+    for index in selected_indices:
+        header = normalize_header(raw_headers[index], index)
+        seen_headers[header] = seen_headers.get(header, 0) + 1
+        headers.append(header if seen_headers[header] == 1 else f"{header} ({seen_headers[header]})")
+
+    records: list[dict[str, Any]] = []
+    for _, row in frame.iloc[header_index + 1 :, selected_indices].iterrows():
+        values = row.tolist()
+        if count_populated(values) >= max(2, len(headers) // 2):
+            records.append(dict(zip(headers, values)))
+    return records

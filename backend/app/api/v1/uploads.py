@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from app.core.config import settings
 from app.schemas.uploads import UploadResponse
 from app.services.inspection import WorkbookInspectionError, inspect_workbook
+from app.services.upload_sessions import UploadedWorkbook, upload_sessions
 
 
 router = APIRouter(tags=["uploads"])
@@ -156,8 +157,13 @@ async def upload_spreadsheet(file: UploadFile = File(...)) -> UploadResponse:
     finally:
         await file.close()
 
+    upload_id = uuid4()
+    upload_sessions.save(
+        upload_id,
+        UploadedWorkbook(contents=contents, extension=extension, inspection=inspection),
+    )
     return UploadResponse(
-        upload_id=uuid4(),
+        upload_id=upload_id,
         original_filename=filename,
         extension=extension,
         size_bytes=len(contents),

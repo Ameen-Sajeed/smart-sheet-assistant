@@ -1,8 +1,10 @@
 "use client";
 
 import { ChangeEvent, DragEvent, FormEvent, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
+import { DashboardData, saveDashboard } from "@/lib/dashboard";
 
 type UploadState = "idle" | "uploading" | "success" | "error";
 
@@ -39,6 +41,25 @@ type WorkbookInspection = {
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
 const supportedExtensions = new Set(["xlsx", "xls", "csv"]);
+const mappingOptions = [
+  ["", "Ignore"],
+  ["identifier", "Identifier / Bill number"],
+  ["date", "Bill date"],
+  ["customer", "Customer"],
+  ["phone", "Phone"],
+  ["address", "Address"],
+  ["total_amount", "Total amount"],
+  ["amount_paid", "Amount paid"],
+  ["outstanding_balance", "Outstanding balance"],
+] as const;
+
+function defaultMapping(column: ColumnInspection) {
+  const name = column.name.toLowerCase();
+  if (name.includes("balance") || name.includes("outstanding")) return "outstanding_balance";
+  if (name.includes("paid") || name.includes("payment")) return "amount_paid";
+  if (name.includes("total") || name.includes("amount") || name.includes("revenue")) return "total_amount";
+  return column.suggested_role ?? "";
+}
 
 function getFileExtension(file: File) {
   return file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -53,12 +74,15 @@ function formatFileSize(bytes: number) {
 }
 
 export default function Home() {
+  const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [message, setMessage] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<UploadResponse | null>(null);
   const [selectedSheetIndex, setSelectedSheetIndex] = useState(0);
+  const [mappings, setMappings] = useState<Record<string, string>>({});
+  const [isProcessing, setIsProcessing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
   function selectFile(file: File | undefined) {
@@ -77,6 +101,7 @@ export default function Home() {
     setMessage(null);
     setUploadResult(null);
     setSelectedSheetIndex(0);
+    setMappings({});
   }
 
   function handleFileInput(event: ChangeEvent<HTMLInputElement>) {
@@ -95,6 +120,7 @@ export default function Home() {
     setMessage(null);
     setUploadResult(null);
     setSelectedSheetIndex(0);
+    setMappings({});
 
     if (inputRef.current) {
       inputRef.current.value = "";
@@ -150,6 +176,10 @@ export default function Home() {
       }
 
       setUploadResult(payload as UploadResponse);
+      const firstSheet = (payload as UploadResponse).inspection.sheets[0];
+      setMappings(
+        Object.fromEntries(firstSheet?.columns.map((column) => [column.name, defaultMapping(column)]) ?? []),
+      );
       setUploadState("success");
       setMessage("File received successfully.");
     } catch (error) {
@@ -163,6 +193,51 @@ export default function Home() {
   }
 
   const selectedSheet = uploadResult?.inspection.sheets[selectedSheetIndex];
+
+  function chooseSheet(index: number) {
+    if (!uploadResult) return;
+    const sheet = uploadResult.inspection.sheets[index];
+    setSelectedSheetIndex(index);
+    setMappings(Object.fromEntries(sheet.columns.map((column) => [column.name, defaultMapping(column)])));
+  }
+
+  async function generateDashboard() {
+    if (!uploadResult || !selectedSheet || !apiBaseUrl || isProcessing) return;
+    setIsProcessing(true);
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `${apiBaseUrl.replace(/\/$/, "")}/api/v1/uploads/${uploadResult.upload_id}/process`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sheet_name: selectedSheet.name, mappings }),
+        },
+      );
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          typeof payload === "object" && payload !== null && "detail" in payload && typeof payload.detail === "string"
+            ? payload.detail
+            : "The dashboard could not be generated.",
+        );
+      }
+      const dashboard = payload as Omit<DashboardData, "adjustments" | "notes"> & { workbook_id: string };
+      await saveDashboard({
+        workbookId: dashboard.workbook_id,
+        metrics: dashboard.metrics,
+        customers: dashboard.customers,
+        bills: dashboard.bills,
+        adjustments: [],
+        notes: [],
+      });
+      router.push("/dashboard");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The dashboard could not be generated.");
+    } finally {
+      setIsProcessing(false);
+    }
+  }
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-6 py-16">
@@ -299,7 +374,7 @@ export default function Home() {
                 <Button
                   aria-selected={index === selectedSheetIndex}
                   key={sheet.name}
-                  onClick={() => setSelectedSheetIndex(index)}
+                  onClick={() => chooseSheet(index)}
                   role="tab"
                   size="sm"
                   type="button"
@@ -325,14 +400,15 @@ export default function Home() {
                 {selectedSheet.columns.length > 0 ? (
                   <>
                     <div>
-                      <h3 className="text-sm font-semibold text-zinc-900">Column profile</h3>
+                      <h3 className="text-sm font-semibold text-zinc-900">Confirm column mapping</h3>
+                      <p className="mt-1 text-sm text-zinc-600">Review the suggested meanings before creating the dashboard.</p>
                       <div className="mt-3 overflow-x-auto rounded-lg border border-zinc-200">
                         <table className="w-full min-w-[640px] text-left text-sm">
                           <thead className="bg-zinc-50 text-zinc-600">
                             <tr>
                               <th className="px-4 py-3 font-medium">Column</th>
                               <th className="px-4 py-3 font-medium">Type</th>
-                              <th className="px-4 py-3 font-medium">Suggested role</th>
+                              <th className="px-4 py-3 font-medium">Mapping</th>
                               <th className="px-4 py-3 font-medium">Missing</th>
                               <th className="px-4 py-3 font-medium">Sample values</th>
                             </tr>
@@ -344,9 +420,7 @@ export default function Home() {
                                 <td className="px-4 py-3 capitalize text-zinc-700">
                                   {column.inferred_type}
                                 </td>
-                                <td className="px-4 py-3 capitalize text-zinc-700">
-                                  {column.suggested_role ?? "—"}
-                                </td>
+                                <td className="px-4 py-3"><select className="rounded border border-zinc-300 bg-white px-2 py-1 text-zinc-700" onChange={(event) => setMappings((current) => ({ ...current, [column.name]: event.target.value }))} value={mappings[column.name] ?? ""}>{mappingOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></td>
                                 <td className="px-4 py-3 text-zinc-700">
                                   {column.is_empty ? "Empty" : column.missing_values}
                                 </td>
@@ -358,6 +432,13 @@ export default function Home() {
                           </tbody>
                         </table>
                       </div>
+                    </div>
+
+                    <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
+                      <h3 className="font-semibold text-zinc-900">Ready to generate?</h3>
+                      <p className="mt-1 text-sm text-zinc-600">The original file stays unchanged. We use your confirmed mapping to prepare the dashboard.</p>
+                      <Button className="mt-4" disabled={isProcessing} onClick={() => void generateDashboard()} type="button">{isProcessing ? "Processing data…" : "Generate dashboard"}</Button>
+                      {isProcessing && <p aria-live="polite" className="mt-3 text-sm text-zinc-600">Validating mappings and preparing bills, customers, and dashboard metrics…</p>}
                     </div>
 
                     <div>
